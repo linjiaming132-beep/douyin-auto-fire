@@ -20,6 +20,7 @@ INTER_TARGET_DELAY = 2
 ITEM_TIMEOUT_SECONDS = 180
 CLOSE_TIMEOUT_SECONDS = 15
 MAX_BATCH_SECONDS = 70 * 60
+SCHEDULE_CUTOFF_HOUR_BJ = 12
 PHASES = {"pending", "context", "restore", "navigation", "search", "target", "editor", "ready",
           "verify_chat", "reserve", "recheck", "send", "save_result", "done"}
 ITEM_CODES = core.OUTCOMES | {"checked", "outside_window", "batch_timeout"}
@@ -70,9 +71,8 @@ def admission_timing(checked, *, started=None):
             return timing
         local = checked.astimezone(core.BJ)
         due = local.replace(hour=clock.hour, minute=clock.minute, second=0, microsecond=0)
-        midnight = (due + timedelta(days=1)).replace(hour=0, minute=0)
         timing.update(allowed_from=due,
-                      accepted_until=min(due + timedelta(seconds=send_daily.MAX_DELAY_SECONDS), midnight))
+                      accepted_until=send_daily.schedule_end(due, cutoff_hour=SCHEDULE_CUTOFF_HOUR_BJ))
     except (ValueError, TypeError):
         pass
     return timing
@@ -262,7 +262,7 @@ def main():
             return 0
         instant = now()
         try:
-            day, remaining = send_daily.schedule_window(instant)
+            day, remaining = send_daily.schedule_window(instant, cutoff_hour=SCHEDULE_CUTOFF_HOUR_BJ)
         except send_daily.ScheduleError as error:
             code = str(error)
             report(code, [], dry_run=False, timing=admission_timing(instant))
@@ -297,7 +297,7 @@ def main():
     if event == "schedule":
         accepted = now()
         try:
-            accepted_day, remaining = send_daily.schedule_window(accepted)
+            accepted_day, remaining = send_daily.schedule_window(accepted, cutoff_hour=SCHEDULE_CUTOFF_HOUR_BJ)
             if accepted_day != day:
                 raise send_daily.ScheduleError("outside_window")
         except send_daily.ScheduleError as error:

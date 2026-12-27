@@ -29,7 +29,15 @@ class ScheduleError(ValueError):
     pass
 
 
-def schedule_window(instant):
+def schedule_end(due, *, cutoff_hour=None):
+    """Return the exclusive Beijing cutoff for a scheduled start."""
+    if cutoff_hour is not None:
+        return due.replace(hour=cutoff_hour, minute=0, second=0, microsecond=0)
+    midnight = (due + timedelta(days=1)).replace(hour=0, minute=0)
+    return min(due + timedelta(seconds=MAX_DELAY_SECONDS), midnight)
+
+
+def schedule_window(instant, *, cutoff_hour=None):
     """Accept the configured UTC daily cron within its Beijing-day window."""
     text = os.environ.get("DAILY_TIME", "")
     if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", text):
@@ -42,12 +50,10 @@ def schedule_window(instant):
         raise ScheduleError("schedule_invalid")
     local = instant.astimezone(core.BJ)
     due = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    elapsed = (local - due).total_seconds()
-    if elapsed < 0 or elapsed >= MAX_DELAY_SECONDS:
+    end = schedule_end(due, cutoff_hour=cutoff_hour)
+    if not due <= local < end:
         raise ScheduleError("outside_window")
-    midnight = (due + timedelta(days=1)).replace(hour=0, minute=0)
-    remaining = min(MAX_DELAY_SECONDS - elapsed, (midnight - local).total_seconds())
-    return local.date().isoformat(), remaining
+    return local.date().isoformat(), (end - local).total_seconds()
 
 
 def report(result):
