@@ -44,6 +44,9 @@ def report(result):
     reason = result.get("configuration_reason")
     if isinstance(reason, str) and (reason in TRANSPORT_CODES or reason == "ok"):
         safe["configuration_reason"] = reason
+    bad = [i for i in result.get("bad_parts", ()) if type(i) is int and 1 <= i <= MAX_PARTS]
+    if bad:
+        safe["bad_parts"] = bad
     for key in ("parts_expected", "parts_present"):
         value = result.get(key)
         if type(value) is int and 0 <= value <= MAX_PARTS:
@@ -75,6 +78,9 @@ def report(result):
             }
             if safe.get("configuration_reason") in reasons:
                 stream.write(reasons[safe["configuration_reason"]] + "\n\n")
+            if bad:
+                names = "、".join(f"`DOUYIN_CLOUD_SESSION_{i:02d}`" for i in bad)
+                stream.write(f"**请重新复制这些分片**  {names}。打开本机「复制云端Secret.cmd」，按编号点「复制完整内容」，逐项覆盖同名 Secret。\n\n")
             if "parts_expected" in safe and "parts_present" in safe:
                 stream.write("所需分片：**" + str(safe["parts_expected"]) + "**；已配置：**" + str(safe["parts_present"]) + "**。\n\n")
             for key in ("search_visible", "target_open", "editor_visible", "login_text_visible", "verification_text_visible"):
@@ -92,7 +98,8 @@ def main():
         bundle = unpack_parts(secrets)
     except SessionTransportError as exc:
         report({"ok": False, "stage": "configuration", "configuration_reason": exc.code,
-                "parts_expected": exc.parts_expected, "parts_present": exc.parts_present})
+                "parts_expected": exc.parts_expected, "parts_present": exc.parts_present,
+                "bad_parts": getattr(exc, "bad_parts", ())})
         return 2
     expected, present = parts_info(secrets)
     del secrets

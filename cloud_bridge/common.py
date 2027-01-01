@@ -37,7 +37,8 @@ CHAT_URL = "https://www.douyin.com/chat"
 class SessionTransportError(ValueError):
     """Only a fixed code and bounded non-sensitive counters may escape."""
 
-    def __init__(self, code, *, parts_expected=0, parts_present=0):
+    def __init__(self, code, *, parts_expected=0, parts_present=0, bad_parts=()):
+        self.bad_parts = tuple(i for i in bad_parts if type(i) is int and 1 <= i <= MAX_PARTS)
         self.code = code if isinstance(code, str) and code in TRANSPORT_CODES else "invalid_manifest"
         self.parts_expected = parts_expected if type(parts_expected) is int and 0 <= parts_expected <= MAX_PARTS else 0
         self.parts_present = parts_present if type(parts_present) is int and 0 <= parts_present <= MAX_PARTS else 0
@@ -187,14 +188,28 @@ def unpack_parts(secrets):
             or not (count - 1) * PART_BYTES < length <= count * PART_BYTES
             or not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum)):
         fail("invalid_manifest")
-    selected = []
+    selected, bad_parts = [], []
+    missing = False
     for index in range(1, count + 1):
         value = secrets.get(f"{MAIN_SECRET}_{index:02d}")
         if value is None or value == "":
-            fail("missing_part")
-        if not isinstance(value, str) or not value.isascii() or len(value) > PART_BYTES:
-            fail("invalid_part")
+            missing = True
+            bad_parts.append(index)
+            continue
+        if not isinstance(value, str) or len(value) > MAX_SECRET_BYTES:
+            bad_parts.append(index)
+            continue
+        # Strip paste artifacts only. The full length and digest must still match.
+        value = re.sub(r"[ \t\r\n]", "", value.removeprefix("\ufeff"))
+        expected_size = PART_BYTES if index < count else length - (count - 1) * PART_BYTES
+        if len(value) != expected_size or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", value):
+            bad_parts.append(index)
+            continue
         selected.append(value)
+    if bad_parts:
+        raise SessionTransportError("missing_part" if missing else "invalid_part",
+                                    parts_expected=expected, parts_present=present,
+                                    bad_parts=bad_parts)
     # Extra old parts outside this manifest are deliberately ignored: a newer,
     # smaller snapshot must not require deleting all surplus GitHub Secrets.
     encoded = "".join(selected)
